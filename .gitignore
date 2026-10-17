@@ -1,0 +1,10 @@
+# Whitelist: only the source code and repo docs are tracked.
+# Everything else (dataset, venv, outputs, notes, reference repos) stays local.
+/*
+!/src/
+!/README.md
+!/.gitignore
+
+# Never commit Python caches, even inside src/
+__pycache__/
+*.pyc
