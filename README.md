@@ -67,18 +67,49 @@ pip install opencv-python numpy matplotlib python-chess gradio pandas scikit-lea
 
 ## Usage
 
-Draw the labels on a few test photos to check the dataset is set up correctly:
+Run every command from the project folder. Scripts are run as modules (`python -m src....`).
+
+**Check the dataset.** Draw the labels on a few test photos, and show the first photo of every game:
 
 ```bash
-python src/visualize_annotations.py
+python -m src.dataset.visualize_annotations
+python -m src.dataset.show_games
 ```
 
-It prints dataset statistics and saves images to `outputs/annotations/`: the board outline, the four named corners, and a letter on each piece (uppercase white, lowercase black).
+**Find the board.** Run our detector on the ChessReD2K val photos (`--limit 40` for a quick try, `--debug 6` to also save a picture of every stage, `--set hough_votes=150` to try a different setting):
+
+```bash
+python -m src.board_detection.detect_board --split val
+```
+
+**Run chesscog's detector** on the same photos, for comparison. It needs chesscog cloned into `refs/chesscog`; its code runs unchanged.
+
+```bash
+python -m src.baselines.run_chesscog_detector --split val
+```
+
+**Score and compare.** A board counts as found when all 4 corners are within 8.5 px of the truth (chesscog's own 10 px rule, scaled from 1,200 px to our 1,024 px images):
+
+```bash
+python -m src.evaluation.evaluate_corners outputs/chesscog/val_corners.json outputs/classical/val_corners.json --split val --plot outputs/val_compare.png
+python -m src.evaluation.show_corner_predictions outputs/classical/val_corners.json --split val
+python -m src.evaluation.check_scoring
+```
+
+## Results so far
+
+Board corner detection on ChessReD2K val (same photos, same scoring):
+
+| Method | Boards found |
+|---|---|
+| chesscog's detector | 22.7% (330 photos); 87.5% on boards within 15° of straight, 8.0% on boards turned more than 30° |
+| ours (work in progress) | 47.5% (first 40 photos) |
 
 ## Roadmap
 
 - [x] Load ChessReD and visualize its annotations
-- [ ] Board detection: Canny edges, Hough lines, line grouping at any angle, RANSAC grid fit
+- [x] Scoring script, and chesscog's detector as a baseline
+- [ ] Board detection: Canny edges, Hough lines, line grouping at any angle, vanishing points, RANSAC grid fit (first version working; tuning next)
 - [ ] Perspective warp and 64 square crops
 - [ ] Two classifiers: empty / occupied, then which piece
 - [ ] Evaluation on the ChessReD test set and FEN output with sanity checks
@@ -88,9 +119,22 @@ It prints dataset statistics and saves images to `outputs/annotations/`: the boa
 ## Project layout
 
 ```
-src/                     code (the only folder in this repository)
-data/chessred/           dataset, downloaded separately
-outputs/                 images and results produced by the code
+src/                         code (the only folder in this repository)
+├── dataset/                 load ChessReD photos and labels, look at them
+├── board_detection/         our board detector, one file per stage
+│   ├── preprocess.py        1. grayscale + CLAHE + blur
+│   ├── edges.py             2. Canny edges, thresholds from each photo
+│   ├── lines.py             3. Hough lines
+│   ├── directions.py        4. split lines into the board's two directions, at any angle
+│   ├── vanishing.py         5. keep lines that meet at a vanishing point (RANSAC)
+│   ├── grid.py              6. fit a regular grid (RANSAC + homography)
+│   ├── board_check.py       7. choose the 8 x 8 board, refine its corners
+│   ├── pipeline.py          runs stages 1-7
+│   └── detect_board.py      command to run it on a split
+├── baselines/               other methods, run unchanged for comparison (chesscog)
+└── evaluation/              scoring, and pictures of predicted vs true corners
+data/chessred/               dataset, downloaded separately
+outputs/                     images and results produced by the code
 ```
 
 ## References

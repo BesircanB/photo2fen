@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]   # src/dataset/ -> project folder
 DATA = ROOT / "data" / "chessred"
 OUT = ROOT / "outputs" / "annotations"
 OUT.mkdir(parents=True, exist_ok=True)
