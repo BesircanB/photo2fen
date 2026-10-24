@@ -1,8 +1,18 @@
-"""Stage 2: find edges with Canny, using thresholds taken from this photo's own gradients."""
+"""Stages 1-2: clean up the photo, then find edges.
+
+1. Clean up: grayscale -> CLAHE (even out lighting) -> Gaussian blur (remove fine texture like wood grain).
+2. Edges: Canny, with thresholds taken from this photo's own gradients.
+"""
 import cv2
 import numpy as np
 
 from src.board_detection.settings import Settings
+
+
+def clean_up(img: np.ndarray, s: Settings) -> np.ndarray:
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = cv2.createCLAHE(clipLimit=s.clahe_clip, tileGridSize=(8, 8)).apply(gray)
+    return cv2.GaussianBlur(gray, (s.blur, s.blur), 0)
 
 
 def find_edges(gray: np.ndarray, s: Settings) -> np.ndarray:

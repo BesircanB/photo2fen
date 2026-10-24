@@ -74,7 +74,7 @@ def stage_7_result(img: np.ndarray, r: StageResults, truth: np.ndarray | None = 
 
 
 STAGES = [
-    ("1 preprocess (CLAHE + blur)", stage_1_preprocess),
+    ("1 clean up (CLAHE + blur)", stage_1_preprocess),
     ("2 edges (Canny)", stage_2_edges),
     ("3 lines (Hough)", stage_3_lines),
     ("4 two directions", stage_4_directions),

@@ -82,6 +82,12 @@ python -m src.dataset.show_games
 python -m src.board_detection.detect_board --split val
 ```
 
+**Explore the stages interactively.** A window with sliders for the photo, the stage and every setting; the picture updates as you move them:
+
+```bash
+python -m src.board_detection.viewer
+```
+
 **Run chesscog's detector** on the same photos, for comparison. It needs chesscog cloned into `refs/chesscog`; its code runs unchanged.
 
 ```bash
@@ -122,14 +128,14 @@ Board corner detection on ChessReD2K val (same photos, same scoring):
 src/                         code (the only folder in this repository)
 ├── dataset/                 load ChessReD photos and labels, look at them
 ├── board_detection/         our board detector, one file per stage
-│   ├── preprocess.py        1. grayscale + CLAHE + blur
-│   ├── edges.py             2. Canny edges, thresholds from each photo
+│   ├── edges.py             1-2. clean up (gray + CLAHE + blur), then Canny edges
 │   ├── lines.py             3. Hough lines
 │   ├── directions.py        4. split lines into the board's two directions, at any angle
 │   ├── vanishing.py         5. keep lines that meet at a vanishing point (RANSAC)
 │   ├── grid.py              6. fit a regular grid (RANSAC + homography)
 │   ├── board_check.py       7. choose the 8 x 8 board, refine its corners
 │   ├── pipeline.py          runs stages 1-7
+│   ├── viewer.py            interactive window with sliders for every stage
 │   └── detect_board.py      command to run it on a split
 ├── baselines/               other methods, run unchanged for comparison (chesscog)
 └── evaluation/              scoring, and pictures of predicted vs true corners

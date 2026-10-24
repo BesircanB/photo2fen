@@ -1,7 +1,7 @@
 """Run all board detection stages in order: photo -> 4 board corners.
 
-    1 preprocess    grayscale + CLAHE + blur
-    2 edges         Canny
+    1 clean up      grayscale + CLAHE + blur          (edges.py)
+    2 edges         Canny                             (edges.py)
     3 lines         Hough
     4 directions    split into rows / columns
     5 vanishing     keep lines meeting at a common far point         (RANSAC #1)
@@ -16,11 +16,10 @@ import numpy as np
 
 from src.board_detection.board_check import choose_board_window, refine_on_inner_lines
 from src.board_detection.directions import merge_and_sort, split_directions
-from src.board_detection.edges import find_edges
+from src.board_detection.edges import clean_up, find_edges
 from src.board_detection.geometry import intersect, warp_points
 from src.board_detection.grid import fit_grid
 from src.board_detection.lines import find_lines
-from src.board_detection.preprocess import clean_up
 from src.board_detection.settings import Settings
 from src.board_detection.vanishing import vanishing_point_line_sets
 

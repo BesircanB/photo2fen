@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 @dataclass
 class Settings:
-    # Stage 1, preprocess
+    # Stage 1, clean up
     clahe_clip: float = 2.0         # CLAHE strength: how much local contrast is boosted
     blur: int = 5                   # Gaussian blur size in pixels (odd); bigger = smoother
     # Stage 2, edges
