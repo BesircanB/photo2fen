@@ -12,6 +12,7 @@ Every stage's output is kept in a StageResults object, so it can be drawn or sho
 """
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
 from src.board_detection.board_check import choose_board_window, refine_on_inner_lines
@@ -44,7 +45,10 @@ class StageResults:
 
 def run_pipeline(img: np.ndarray, s: Settings = Settings()) -> StageResults:
     r = StageResults()
+    # Fix both random number sources per photo, so a photo's result never depends on which photos
+    # ran before it (or on how many run at the same time). OpenCV's k-means uses its own generator.
     rng = np.random.default_rng(s.seed)
+    cv2.setRNGSeed(s.seed)
 
     r.gray = clean_up(img, s)                                    # 1
     r.edges = find_edges(r.gray, s)                              # 2
