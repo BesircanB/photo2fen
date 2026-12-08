@@ -64,3 +64,68 @@ def refine_on_inner_lines(h: np.ndarray, points: np.ndarray, grid: np.ndarray, c
         return h
     refined, _ = cv2.findHomography(points[inner], grid[inner], cv2.RANSAC, 2.0)
     return h if refined is None else refined
+
+
+def choose_board_window_by_corners(gray: np.ndarray, h: np.ndarray, grid: np.ndarray,
+                                   saddles: np.ndarray, tolerance: float) -> tuple[int, int, float] | None:
+    """Version v7: choose the 8 x 8 window from the X-corners first, then from the checker pattern.
+
+    1. On a real board, the 7 x 7 crossings inside the board are X-corners (four squares meet). Count
+       them for every window. Wood grain or a grid of piece edges has almost none.
+    2. A window shifted by one row loses only one row of X-corners (7), and pieces can hide that many
+       on the real board. So among windows within 7 of the best count, take the one whose 64 cells
+       alternate dark/light most strongly (in grey levels). The mat's plain white border strip
+       doesn't alternate, so a window that includes it loses to the real board.
+    Returns (first column, first row, X-corner count of that window), or None when there is no window.
+    """
+    if len(saddles) == 0:
+        return None
+    uv = warp_points(h, saddles.astype(float))                    # X-corners in grid coordinates
+    nearest = np.round(uv)
+    close = np.linalg.norm(uv - nearest, axis=1) < tolerance
+    crossings = {(int(u), int(v)) for u, v in nearest[close]}     # grid crossings that are X-corners
+    lo, hi = grid.min(axis=0).astype(int), grid.max(axis=0).astype(int)
+    counts = {(c0, r0): sum((c, r) in crossings for c in range(c0 + 1, c0 + 8) for r in range(r0 + 1, r0 + 8))
+              for c0 in range(lo[0] - 8, hi[0] + 1) for r0 in range(lo[1] - 8, hi[1] + 1)}
+    if not counts or max(counts.values()) == 0:
+        return None
+    most = max(counts.values())
+    contenders = [w for w, n in counts.items() if n >= most - 7]
+    alternation = {w: checker_amplitude(gray, h, *w) for w in contenders}
+    c0, r0 = max(alternation, key=alternation.get)
+    return c0, r0, float(counts[(c0, r0)])
+
+
+def checker_amplitude(gray: np.ndarray, h: np.ndarray, c0: int, r0: int) -> float:
+    """How strongly the 64 cells of one window alternate dark/light, in grey levels (0 if outside the photo).
+
+    Half the difference between the average 'light' and 'dark' cells: about 70 on a clean board,
+    near 0 on wood or on the mat's white border.
+    """
+    bright = cell_brightness(gray, h, range(c0, c0 + 8), range(r0, r0 + 8))
+    if np.isnan(bright).any():
+        return 0.0
+    checker = (-1.0) ** np.add.outer(np.arange(8), np.arange(8))
+    return float(abs((bright * checker).mean()))
+
+
+def refit_on_subpixel_corners(gray: np.ndarray, h: np.ndarray, c0: int, r0: int) -> np.ndarray | None:
+    """Version v7 alternative: refit the homography on the 49 inner X-corners, each refined between pixels.
+
+    Start from where the grid says each inner crossing is, let OpenCV's cornerSubPix move it onto the
+    exact X-corner (search window ~1/4 square), drop corners that moved too far (hidden by a piece),
+    then fit one homography to all the rest at once.
+    Returns photo -> grid homography, or None if fewer than 12 corners survived.
+    """
+    grid_pts = np.array([[c, r] for r in range(r0 + 1, r0 + 8) for c in range(c0 + 1, c0 + 8)], float)
+    guess = warp_points(np.linalg.inv(h), grid_pts)
+    one_square = np.linalg.norm(warp_points(np.linalg.inv(h), grid_pts + [1, 0]) - guess, axis=1)
+    half_window = int(np.clip(np.median(one_square) / 4, 3, 12))
+    stop = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01)
+    refined = cv2.cornerSubPix(gray, guess.astype(np.float32).reshape(-1, 1, 2), (half_window, half_window),
+                               (-1, -1), stop).reshape(-1, 2)
+    kept = np.linalg.norm(refined - guess, axis=1) < 0.15 * one_square
+    if kept.sum() < 12:
+        return None
+    refit, _ = cv2.findHomography(refined[kept], grid_pts[kept], cv2.RANSAC, 1.5)
+    return refit
