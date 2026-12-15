@@ -86,20 +86,45 @@ class PhotoToFen:
         self.detector = YOLO(str(detector_path))
         self.device = device
 
-    def read(self, photo: np.ndarray) -> Result:
-        t = time.perf_counter()
-        found = self.finder.find(photo)
-        if found.corners is None:
-            return Result(None, False, None, {}, time.perf_counter() - t)
-        corners, _, _ = dark_square_rule(photo, found.corners)
+    def detect_boxes(self, photo: np.ndarray) -> np.ndarray:
+        """Run piece detector A once and return (N, 6) rows: x0, y0, x1, y1, conf, cls."""
         r = self.detector.predict(photo, imgsz=1024, conf=0.1, verbose=False, device=self.device)[0]
-        boxes = np.column_stack([r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy()])
+        if r.boxes is None or len(r.boxes) == 0:
+            return np.empty((0, 6), dtype=np.float32)
+        return np.column_stack([r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy()])
+
+    def read_with_boxes(
+        self,
+        photo: np.ndarray,
+        corners: np.ndarray | None = None,
+        boxes: np.ndarray | None = None,
+    ) -> tuple[Result, np.ndarray | None]:
+        """Read a photo, optionally reusing user-adjusted corners and/or cached piece boxes."""
+        t = time.perf_counter()
+        if corners is None:
+            found = self.finder.find(photo)
+            if found.corners is None:
+                return Result(None, False, None, {}, time.perf_counter() - t), boxes
+            corners = found.corners
+        corners, _, _ = dark_square_rule(photo, corners)
+        if boxes is None:
+            boxes = self.detect_boxes(photo)
         pieces = boxes_to_squares(boxes, corners)
         pieces, decision = orient_by_pieces(pieces)
         if decision == "flipped":
             corners = np.roll(corners, 2, axis=0)
-        return Result(to_fen(pieces), decision != "not sure", corners, pieces, time.perf_counter() - t,
-                      check_position(pieces))
+        res = Result(
+            to_fen(pieces),
+            decision != "not sure",
+            corners,
+            pieces,
+            time.perf_counter() - t,
+            check_position(pieces),
+        )
+        return res, boxes
+
+    def read(self, photo: np.ndarray) -> Result:
+        return self.read_with_boxes(photo)[0]
 
 
 if __name__ == "__main__":

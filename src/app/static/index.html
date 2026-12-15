@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>photo2fen</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <h1>photo2fen</h1>
+      </div>
+      <div class="status-pill" id="statusPill">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">Ready</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Step 5b: Photo input + Whose turn -->
+    <section class="card controls-card">
+      <div class="photo-buttons">
+        <label class="btn btn-primary" for="cameraInput">
+          <span aria-hidden="true">📷</span> Take Photo
+        </label>
+        <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
+
+        <label class="btn btn-secondary" for="galleryInput">
+          <span aria-hidden="true">🖼️</span> Gallery
+        </label>
+        <input id="galleryInput" type="file" accept="image/*" hidden>
+      </div>
+
+      <div class="turn-row">
+        <span class="label">Turn:</span>
+        <div class="segmented" role="group" aria-label="Whose turn to move">
+          <button type="button" class="seg-btn active" id="turnWhite" data-turn="w">White</button>
+          <button type="button" class="seg-btn" id="turnBlack" data-turn="b">Black</button>
+        </div>
+        <button type="button" class="btn btn-ghost" id="flipBtn" disabled title="Turn board 180 degrees (swap a1 and h8)">
+          ↻ Flip a1/h8
+        </button>
+      </div>
+    </section>
+
+    <!-- Empty state before first photo -->
+    <section class="card empty-state" id="emptyState">
+      <p class="empty-title">Point at a chessboard and tap <b>Take Photo</b></p>
+      <p class="empty-sub">Or pick a saved photo from <b>Gallery</b>. Everything runs locally on your laptop over Wi-Fi.</p>
+    </section>
+
+    <!-- Alerts: unsure orientation, 4b errors/warnings, engine errors -->
+    <div id="alerts" class="alerts" hidden></div>
+
+    <!-- Step 5c: Best move + Eval + 2D Board -->
+    <section class="card board-card" id="boardSection" hidden>
+      <div class="move-header">
+        <div>
+          <div class="move-label" id="moveLabel">Best move</div>
+          <div class="move-value" id="moveValue">—</div>
+        </div>
+        <div class="eval-badge" id="evalBadge">0.0</div>
+      </div>
+
+      <div class="board-stage">
+        <div class="eval-bar" aria-label="Position evaluation">
+          <div class="eval-fill-white" id="evalFillWhite" style="height: 50%"></div>
+          <span class="eval-bar-text" id="evalBarText">0.0</span>
+        </div>
+        <div class="board-wrap">
+          <svg id="chessboard" viewBox="0 0 800 800" role="img" aria-label="2D chessboard"></svg>
+        </div>
+      </div>
+
+      <p class="hint-line" id="boardHint">Tap any square to fix a misread piece.</p>
+
+      <!-- Tap-to-edit square picker -->
+      <div class="picker" id="piecePicker" hidden>
+        <div class="picker-head">
+          <strong id="pickerTitle">Edit square</strong>
+          <button type="button" class="picker-close" id="pickerClose" aria-label="Close">✕</button>
+        </div>
+        <div class="picker-grid" id="pickerGrid"></div>
+      </div>
+
+      <div class="fen-row">
+        <code class="fen-text" id="fenText"></code>
+        <div class="fen-actions">
+          <button type="button" class="btn btn-small" id="copyFenBtn">Copy FEN</button>
+          <a class="btn btn-small" id="lichessLink" href="#" target="_blank" rel="noopener">Open in Lichess ↗</a>
+        </div>
+      </div>
+      <div class="timing-line" id="timingLine"></div>
+    </section>
+
+    <!-- Step 5b: Photo preview with 4 draggable corners -->
+    <section class="card corners-card" id="cornersSection" hidden>
+      <div class="corners-head">
+        <div>
+          <h2>Board corners</h2>
+          <p class="corners-sub" id="cornersSub">Drag any dot if a corner is slightly off, then tap Apply.</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-small" id="applyCornersBtn" disabled>Apply corners</button>
+      </div>
+
+      <div class="photo-stage" id="photoStage">
+        <img id="photoPreview" alt="Uploaded chessboard photo">
+        <svg id="cornersOverlay" class="corners-overlay"></svg>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
