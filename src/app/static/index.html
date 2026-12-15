@@ -21,18 +21,39 @@
   </header>
 
   <main class="container">
-    <!-- Step 5b: Photo input + Whose turn -->
+    <!-- Mode switch + Photo / Live controls -->
     <section class="card controls-card">
-      <div class="photo-buttons">
-        <label class="btn btn-primary" for="cameraInput">
-          <span aria-hidden="true">📷</span> Take Photo
-        </label>
-        <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
+      <div class="mode-bar">
+        <div class="segmented mode-seg" role="tablist" aria-label="App mode">
+          <button type="button" class="seg-btn active" id="modePhoto" role="tab" aria-selected="true">📷 Photo</button>
+          <button type="button" class="seg-btn" id="modeLive" role="tab" aria-selected="false">🎥 Live</button>
+        </div>
+      </div>
 
-        <label class="btn btn-secondary" for="galleryInput">
-          <span aria-hidden="true">🖼️</span> Gallery
-        </label>
-        <input id="galleryInput" type="file" accept="image/*" hidden>
+      <div id="photoControls">
+        <div class="photo-buttons">
+          <label class="btn btn-primary" for="cameraInput">
+            <span aria-hidden="true">📷</span> Take Photo
+          </label>
+          <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
+
+          <label class="btn btn-secondary" for="galleryInput">
+            <span aria-hidden="true">🖼️</span> Gallery
+          </label>
+          <input id="galleryInput" type="file" accept="image/*" hidden>
+        </div>
+      </div>
+
+      <div id="liveControls" hidden>
+        <div class="live-buttons">
+          <button type="button" class="btn btn-primary" id="startLiveBtn">▶ Start Camera</button>
+          <button type="button" class="btn btn-secondary" id="resetLiveBtn">↺ Reset</button>
+        </div>
+        <div class="live-sim-row">
+          <label class="btn btn-small" for="simFrameInput">🧪 Test with saved photo</label>
+          <input id="simFrameInput" type="file" accept="image/*" hidden>
+          <button type="button" class="btn btn-small" id="simRepeatBtn" disabled>Send same frame again</button>
+        </div>
       </div>
 
       <div class="turn-row">
@@ -45,6 +66,19 @@
           ↻ Flip a1/h8
         </button>
       </div>
+    </section>
+
+    <!-- Step 6a + 6c: Live camera feed + projected arrow + hints -->
+    <section class="card live-card" id="liveSection" hidden>
+      <div class="live-stage" id="liveStage">
+        <div class="live-media-wrap">
+          <video id="liveVideo" autoplay playsinline muted hidden></video>
+          <img id="liveSimImg" alt="Test live frame" hidden>
+          <svg id="liveOverlay" class="live-overlay"></svg>
+        </div>
+        <div class="live-hint" id="liveHint">Tap Start Camera (or Test with saved photo)</div>
+      </div>
+      <div class="live-meta" id="liveMeta">Waiting for frames…</div>
     </section>
 
     <!-- Empty state before first photo -->

@@ -30,6 +30,8 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
+from src.app.live import LiveFrameOutput, LiveTracker
+from src.app.ssl_cert import ensure_https_cert
 from src.board_finder import is_convex, order_clockwise
 from src.engine import Analysis, DEFAULT_TIME, StockfishEngine
 from src.photo_to_fen import PhotoToFen, Result
@@ -57,6 +59,8 @@ class AppState:
         self.engine_lock = threading.Lock()
         self.sessions: OrderedDict[str, PhotoSession] = OrderedDict()
         self.sessions_lock = threading.Lock()
+        self.live_sessions: OrderedDict[str, tuple[LiveTracker, threading.Lock]] = OrderedDict()
+        self.live_lock = threading.Lock()
 
     def startup(self) -> None:
         self.reader = PhotoToFen()
@@ -86,6 +90,20 @@ class AppState:
             if session is not None:
                 self.sessions.move_to_end(sid)
             return session
+
+    def get_or_create_live(self, live_id: str | None, turn: str = "w") -> tuple[str, LiveTracker, threading.Lock]:
+        with self.live_lock:
+            if live_id and live_id in self.live_sessions:
+                self.live_sessions.move_to_end(live_id)
+                tracker, lock = self.live_sessions[live_id]
+                return live_id, tracker, lock
+            new_id = live_id or uuid.uuid4().hex[:12]
+            tracker = LiveTracker(turn=turn)
+            lock = threading.Lock()
+            self.live_sessions[new_id] = (tracker, lock)
+            while len(self.live_sessions) > MAX_SESSIONS:
+                self.live_sessions.popitem(last=False)
+            return new_id, tracker, lock
 
 
 state = AppState()
@@ -206,6 +224,13 @@ class AnalyzeFenRequest(BaseModel):
     time_limit: float = Field(default=DEFAULT_TIME, ge=0.1, le=2.0)
 
 
+class LiveActionRequest(BaseModel):
+    live_id: str
+    action: Literal["flip", "turn", "reset"]
+    turn: Literal["w", "b"] = "w"
+    time_limit: float = Field(default=DEFAULT_TIME, ge=0.1, le=2.0)
+
+
 @app.get("/")
 def index():
     html = STATIC_DIR / "index.html"
@@ -290,6 +315,98 @@ def analyze_fen(req: AnalyzeFenRequest):
     }
 
 
+def serialize_live_output(
+    live_id: str,
+    out: LiveFrameOutput,
+    width: int,
+    height: int,
+    total_start: float,
+) -> dict:
+    return {
+        "live_id": live_id,
+        "status": out.status,
+        "hint": out.hint,
+        "sharpness": out.sharpness,
+        "image_width": width,
+        "image_height": height,
+        "corners": normalize_corners(out.corners, width, height),
+        "arrow": out.arrow,
+        "fen": out.locked_fen,
+        "pieces": out.locked_pieces,
+        "sure": out.sure,
+        "turn": out.turn,
+        "user_flipped": out.user_flipped,
+        "last_move_san": out.last_move_san,
+        "streak": out.streak,
+        "needed": out.needed,
+        "check": serialize_check(out.locked_check),
+        "analysis": serialize_analysis(out.locked_analysis),
+        "vision_seconds": out.vision_seconds,
+        "engine_ran": out.engine_ran,
+        "total_seconds": round(time.perf_counter() - total_start, 3),
+    }
+
+
+@app.post("/api/live/frame")
+async def live_frame(
+    file: UploadFile = File(...),
+    live_id: str = Form(""),
+    turn: Literal["w", "b"] = Form("w"),
+    time_limit: float = Form(DEFAULT_TIME),
+):
+    if state.reader is None:
+        raise HTTPException(status_code=503, detail="Models are still loading.")
+    time_limit = max(0.1, min(2.0, float(time_limit)))
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty frame uploaded.")
+
+    t0 = time.perf_counter()
+    photo = decode_uploaded_photo(raw)
+    height, width = photo.shape[:2]
+
+    lid, tracker, tlock = state.get_or_create_live(live_id.strip() or None, turn=turn)
+
+    def _read(img: np.ndarray) -> Result:
+        with state.reader_lock:
+            return state.reader.read(img)
+
+    with tlock:
+        out = tracker.process_frame(photo, read_fn=_read, run_engine_fn=run_engine, time_limit=time_limit)
+
+    return serialize_live_output(lid, out, width, height, t0)
+
+
+@app.post("/api/live/action")
+def live_action(req: LiveActionRequest):
+    t0 = time.perf_counter()
+    lid, tracker, tlock = state.get_or_create_live(req.live_id, turn=req.turn)
+    with tlock:
+        if req.action == "flip":
+            tracker.flip(run_engine, time_limit=req.time_limit)
+            hint = "Board flipped (remembered for live mode)"
+        elif req.action == "turn":
+            tracker.set_turn(req.turn, run_engine, time_limit=req.time_limit)
+            hint = f"{'White' if tracker.turn == 'w' else 'Black'} to move"
+        else:
+            tracker.reset()
+            hint = "Live tracker reset — show the board"
+
+        return {
+            "live_id": lid,
+            "hint": hint,
+            "fen": tracker.locked_fen,
+            "pieces": tracker.locked_pieces,
+            "sure": tracker.locked_sure,
+            "turn": tracker.turn,
+            "user_flipped": tracker.user_flipped,
+            "last_move_san": tracker.last_move_san,
+            "check": serialize_check(tracker.locked_check),
+            "analysis": serialize_analysis(tracker.locked_analysis),
+            "total_seconds": round(time.perf_counter() - t0, 3),
+        }
+
+
 def get_lan_ip() -> str:
     """Best-effort local Wi-Fi IP address for opening the app on a phone."""
     try:
@@ -304,14 +421,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Start the photo2fen laptop backend.")
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind (default: 0.0.0.0 for Wi-Fi access)")
     parser.add_argument("--port", type=int, default=8000, help="Port to bind (default: 8000)")
+    parser.add_argument("--https", action="store_true", help="Enable local HTTPS (needed for Live camera on phone)")
     args = parser.parse_args()
 
     lan_ip = get_lan_ip()
+    scheme = "https" if args.https else "http"
+    ssl_kwargs = {}
+    if args.https:
+        cert_path, key_path = ensure_https_cert(lan_ip)
+        ssl_kwargs = {"ssl_certfile": str(cert_path), "ssl_keyfile": str(key_path)}
+
     print("\n=== photo2fen server ===")
-    print(f"On this laptop : http://127.0.0.1:{args.port}")
-    print(f"On your phone  : http://{lan_ip}:{args.port}   (same Wi-Fi)")
+    print(f"On this laptop : {scheme}://127.0.0.1:{args.port}")
+    print(f"On your phone  : {scheme}://{lan_ip}:{args.port}   (same Wi-Fi)")
+    if args.https:
+        print("First time on phone: tap Advanced -> Proceed to accept the local cert.")
     print("Press Ctrl+C to stop.\n")
-    uvicorn.run(app, host=args.host, port=args.port)
+    uvicorn.run(app, host=args.host, port=args.port, **ssl_kwargs)
 
 
 if __name__ == "__main__":

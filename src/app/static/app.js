@@ -3,6 +3,8 @@
   const FILES = "abcdefgh";
   const CORNER_LABELS = ["a8", "h8", "h1", "a1"];
   const MAX_UPLOAD_SIDE = 1280;
+  const MAX_LIVE_SIDE = 960;
+  const LIVE_FRAME_GAP_MS = 220;
 
   // Clean Staunton-style SVG piece shapes (viewBox 0 0 45 45)
   function pieceSvgMarkup(letter) {
@@ -62,6 +64,7 @@
 
   // App state
   const state = {
+    mode: "photo",          // "photo" | "live"
     sessionId: null,
     turn: "w",
     fen: null,
@@ -77,10 +80,34 @@
     selectedSquare: null,
     busy: false,
     timing: "",
+    // Live mode state
+    liveId: null,
+    liveRunning: false,
+    liveStream: null,
+    liveTimer: null,
+    liveUserFlipped: false,
+    liveSimBlob: null,
+    liveSimUrl: null,
+    liveSimW: 0,
+    liveSimH: 0,
   };
 
   // DOM refs
   const $ = (id) => document.getElementById(id);
+  const modePhoto = $("modePhoto");
+  const modeLive = $("modeLive");
+  const photoControls = $("photoControls");
+  const liveControls = $("liveControls");
+  const startLiveBtn = $("startLiveBtn");
+  const resetLiveBtn = $("resetLiveBtn");
+  const simFrameInput = $("simFrameInput");
+  const simRepeatBtn = $("simRepeatBtn");
+  const liveSection = $("liveSection");
+  const liveVideo = $("liveVideo");
+  const liveSimImg = $("liveSimImg");
+  const liveOverlay = $("liveOverlay");
+  const liveHint = $("liveHint");
+  const liveMeta = $("liveMeta");
   const cameraInput = $("cameraInput");
   const galleryInput = $("galleryInput");
   const turnWhite = $("turnWhite");
@@ -609,13 +636,23 @@
     state.turn = t;
     turnWhite.classList.toggle("active", t === "w");
     turnBlack.classList.toggle("active", t === "b");
-    if (state.fen) recheckFen();
+    if (state.mode === "live" && state.liveId) {
+      sendLiveAction("turn", t);
+    } else if (state.fen) {
+      recheckFen();
+    }
   }
 
   turnWhite.addEventListener("click", () => setTurn("w"));
   turnBlack.addEventListener("click", () => setTurn("b"));
 
   flipBtn.addEventListener("click", () => {
+    if (state.mode === "live") {
+      if (!state.liveId) return;
+      closePicker();
+      sendLiveAction("flip");
+      return;
+    }
     if (!state.fen || state.busy) return;
     closePicker();
     state.pieces = flipPieces(state.pieces);
@@ -626,6 +663,296 @@
     }
     renderCornersOverlay();
     recheckFen();
+  });
+
+  // --- Step 6: Live mode (camera, 3-frame lock, projected arrow, hints) ---
+  function syncTurnButtons(turn) {
+    state.turn = turn;
+    turnWhite.classList.toggle("active", turn === "w");
+    turnBlack.classList.toggle("active", turn === "b");
+  }
+
+  function updateFlipButtonLabel() {
+    if (state.mode === "live" && state.liveUserFlipped) {
+      flipBtn.textContent = "↻ Flipped ✓";
+    } else {
+      flipBtn.textContent = "↻ Flip a1/h8";
+    }
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    if (mode !== "live") stopLiveCamera();
+    state.mode = mode;
+    modePhoto.classList.toggle("active", mode === "photo");
+    modeLive.classList.toggle("active", mode === "live");
+    modePhoto.setAttribute("aria-selected", String(mode === "photo"));
+    modeLive.setAttribute("aria-selected", String(mode === "live"));
+
+    photoControls.hidden = mode !== "photo";
+    liveControls.hidden = mode !== "live";
+    liveSection.hidden = mode !== "live";
+    cornersSection.hidden = mode !== "photo" || !state.sessionId;
+    emptyState.hidden = mode === "live" || Boolean(state.sessionId);
+    flipBtn.disabled = mode === "live" ? !state.liveId : !state.fen;
+    updateFlipButtonLabel();
+  }
+
+  modePhoto.addEventListener("click", () => setMode("photo"));
+  modeLive.addEventListener("click", () => setMode("live"));
+
+  function renderLiveOverlay(corners, arrow, width, height) {
+    if (!width || !height) {
+      liveOverlay.innerHTML = "";
+      return;
+    }
+    const vw = 1000;
+    const vh = Math.round((height / width) * vw);
+    liveOverlay.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+    const parts = [
+      `<defs>
+        <marker id="liveArrowHead" markerWidth="4.2" markerHeight="4.2" refX="2.7" refY="2.1" orient="auto">
+          <path d="M0,0 L4.2,2.1 L0,4.2 z" fill="#ff5a1f" />
+        </marker>
+      </defs>`,
+    ];
+
+    if (corners && corners.length === 4) {
+      const poly = corners.map(([nx, ny]) => `${(nx * vw).toFixed(1)},${(ny * vh).toFixed(1)}`).join(" ");
+      parts.push(`<polygon points="${poly}" fill="rgba(54, 201, 108, 0.08)" stroke="#36c96c" stroke-width="5" />`);
+    }
+
+    if (arrow && arrow.from && arrow.to) {
+      const x1 = arrow.from[0] * vw;
+      const y1 = arrow.from[1] * vh;
+      const x2 = arrow.to[0] * vw;
+      const y2 = arrow.to[1] * vh;
+      parts.push(`<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="12" fill="rgba(255, 90, 31, 0.9)" stroke="#ffffff" stroke-width="3" />`);
+      parts.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(23,25,28,0.65)" stroke-width="22" stroke-linecap="round" />`);
+      parts.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#ff5a1f" stroke-width="14" stroke-linecap="round" marker-end="url(#liveArrowHead)" />`);
+    }
+
+    liveOverlay.innerHTML = parts.join("");
+  }
+
+  function applyLiveFrameResponse(data) {
+    state.liveId = data.live_id;
+    state.liveUserFlipped = Boolean(data.user_flipped);
+    syncTurnButtons(data.turn || state.turn);
+    flipBtn.disabled = false;
+    updateFlipButtonLabel();
+
+    liveHint.textContent = data.hint || "";
+    liveHint.className = "live-hint" + (
+      data.status === "locked" ? " locked" :
+      data.status === "locking" ? " locking" :
+      data.status === "blurry" || data.status === "no_board" || data.status === "invalid" ? " warn" : ""
+    );
+
+    const engTag = data.engine_ran ? " · Stockfish updated" : "";
+    liveMeta.textContent = `Sharpness ${data.sharpness} · Frame ${data.total_seconds}s${engTag}`;
+    renderLiveOverlay(data.corners, data.arrow, data.image_width, data.image_height);
+
+    if (data.fen) {
+      state.fen = data.fen;
+      state.pieces = data.pieces || {};
+      state.sure = data.sure;
+      state.check = data.check;
+      state.analysis = data.analysis;
+      state.timing = `Live · ${data.total_seconds}s`;
+      boardSection.hidden = false;
+      renderAlerts();
+      renderMoveAndEval();
+      renderBoard();
+    }
+  }
+
+  async function sendLiveBlob(blob) {
+    const form = new FormData();
+    form.append("file", blob, "frame.jpg");
+    if (state.liveId) form.append("live_id", state.liveId);
+    form.append("turn", state.turn);
+
+    const resp = await fetch("/api/live/frame", { method: "POST", body: form });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || "Live frame error");
+    applyLiveFrameResponse(data);
+  }
+
+  async function sendLiveAction(action, turnVal) {
+    if (!state.liveId) return;
+    setStatus("Updating…", "busy");
+    try {
+      const resp = await fetch("/api/live/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          live_id: state.liveId,
+          action,
+          turn: turnVal || state.turn,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Live action error");
+      state.liveUserFlipped = Boolean(data.user_flipped);
+      syncTurnButtons(data.turn || state.turn);
+      updateFlipButtonLabel();
+      liveHint.textContent = data.hint || "";
+
+      if (action === "reset") {
+        state.fen = null;
+        state.pieces = {};
+        state.analysis = null;
+        state.check = null;
+        boardSection.hidden = true;
+        liveOverlay.innerHTML = "";
+        liveHint.className = "live-hint";
+        alertsEl.hidden = true;
+      } else if (data.fen) {
+        state.fen = data.fen;
+        state.pieces = data.pieces || {};
+        state.sure = data.sure;
+        state.check = data.check;
+        state.analysis = data.analysis;
+        renderAlerts();
+        renderMoveAndEval();
+        renderBoard();
+      }
+      setStatus(state.liveRunning ? "Live" : "Ready", "ok");
+    } catch (err) {
+      setStatus("Error", "err");
+      renderErrorAlert(err.message || String(err));
+    }
+  }
+
+  function grabVideoFrameBlob() {
+    return new Promise((resolve) => {
+      const vw = liveVideo.videoWidth;
+      const vh = liveVideo.videoHeight;
+      if (!vw || !vh) return resolve(null);
+      const scale = Math.min(1, MAX_LIVE_SIDE / Math.max(vw, vh));
+      const w = Math.max(1, Math.round(vw * scale));
+      const h = Math.max(1, Math.round(vh * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(liveVideo, 0, 0, w, h);
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.82);
+    });
+  }
+
+  async function liveLoopStep() {
+    if (!state.liveRunning) return;
+    try {
+      const blob = await grabVideoFrameBlob();
+      if (blob && state.liveRunning) {
+        await sendLiveBlob(blob);
+      }
+    } catch (err) {
+      liveHint.textContent = err.message || "Frame error";
+      liveHint.className = "live-hint warn";
+    }
+    if (state.liveRunning) {
+      state.liveTimer = setTimeout(liveLoopStep, LIVE_FRAME_GAP_MS);
+    }
+  }
+
+  async function startLiveCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      renderErrorAlert(
+        "Live camera needs HTTPS on a phone. Start the laptop server with --https and open https://<laptop-IP>:8000."
+      );
+      return;
+    }
+    try {
+      setStatus("Starting camera…", "busy");
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false,
+      });
+      state.liveStream = stream;
+      liveSimImg.hidden = true;
+      liveVideo.hidden = false;
+      liveVideo.srcObject = stream;
+      await liveVideo.play();
+      state.liveRunning = true;
+      startLiveBtn.textContent = "⏹ Stop Camera";
+      liveHint.textContent = "Point at the chessboard…";
+      liveHint.className = "live-hint";
+      setStatus("Live", "ok");
+      liveLoopStep();
+    } catch (err) {
+      setStatus("Error", "err");
+      renderErrorAlert(`Could not open camera: ${err.message || err}`);
+    }
+  }
+
+  function stopLiveCamera() {
+    state.liveRunning = false;
+    if (state.liveTimer) {
+      clearTimeout(state.liveTimer);
+      state.liveTimer = null;
+    }
+    if (state.liveStream) {
+      for (const track of state.liveStream.getTracks()) track.stop();
+      state.liveStream = null;
+    }
+    liveVideo.srcObject = null;
+    startLiveBtn.textContent = "▶ Start Camera";
+    if (state.mode === "live") setStatus("Ready", "ok");
+  }
+
+  startLiveBtn.addEventListener("click", () => {
+    if (state.liveRunning) stopLiveCamera();
+    else startLiveCamera();
+  });
+
+  resetLiveBtn.addEventListener("click", () => {
+    if (state.liveId) {
+      sendLiveAction("reset");
+    } else {
+      liveOverlay.innerHTML = "";
+      liveHint.textContent = "Tap Start Camera (or Test with saved photo)";
+      liveHint.className = "live-hint";
+    }
+  });
+
+  // Manual testing without pieces: feed a saved photo into the exact Live pipeline
+  simFrameInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    stopLiveCamera();
+    setStatus("Testing frame…", "busy");
+    try {
+      const { blob, width, height } = await shrinkPhoto(file);
+      if (state.liveSimUrl) URL.revokeObjectURL(state.liveSimUrl);
+      state.liveSimBlob = blob;
+      state.liveSimUrl = URL.createObjectURL(blob);
+      state.liveSimW = width;
+      state.liveSimH = height;
+      liveVideo.hidden = true;
+      liveSimImg.hidden = false;
+      liveSimImg.src = state.liveSimUrl;
+      simRepeatBtn.disabled = false;
+      await sendLiveBlob(blob);
+      setStatus("Ready", "ok");
+    } catch (err) {
+      setStatus("Error", "err");
+      renderErrorAlert(err.message || String(err));
+    }
+  });
+
+  simRepeatBtn.addEventListener("click", async () => {
+    if (!state.liveSimBlob || state.busy) return;
+    setStatus("Testing frame…", "busy");
+    try {
+      await sendLiveBlob(state.liveSimBlob);
+      setStatus("Ready", "ok");
+    } catch (err) {
+      setStatus("Error", "err");
+      renderErrorAlert(err.message || String(err));
+    }
   });
 
   applyCornersBtn.addEventListener("click", applyAdjustedCorners);
