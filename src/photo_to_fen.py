@@ -1,14 +1,16 @@
-"""The app chain: one photo in, one FEN out.
+"""The app chain: one photo in, one FEN + best move out.
 
-    python -m src.photo_to_fen PHOTO.jpg [PHOTO2.jpg ...]
+    python -m src.photo_to_fen PHOTO.jpg [PHOTO2.jpg ...] [--turn w|b] [--time 0.5] [--no-engine]
 
 Steps:
   1. CornerFinder: 4 board corners (YOLO, classical v7 as backup)
   2. dark-square rule: which corner is a8 (2 choices left: as is, or half a turn)
   3. detector A: piece boxes; each box's foot (bottom middle, lifted 10% of the box height) gives its square
   4. facing pawns: pick the right half-turn; "not sure" if no white and black pawn share a file
+  5. sanity check: flag impossible boards (missing/extra king, pawns on rank 1/8) and piece-count warnings
+  6. Stockfish (optional CLI step): best move and evaluation for the chosen turn
 """
-import sys
+import argparse
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +23,7 @@ from src.board_finder import CornerFinder
 from src.board_squares.orientation import dark_square_rule
 from src.board_squares.squares import SQUARES
 from src.pieces.a1_from_pieces import orient_by_pieces
+from src.pieces.position_check import PositionCheck, check_position
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASSES = "PNBRQKpnbrqk"     # detector class ids 0-11
@@ -37,13 +40,14 @@ class Result:
     corners: np.ndarray | None
     pieces: dict             # square -> FEN letter
     seconds: float
+    check: PositionCheck | None = None
 
     def flipped(self) -> "Result":
         """What the flip button does: turn the position half a turn."""
         from src.pieces.a1_from_pieces import flip_answer
         pieces = flip_answer(self.pieces)
         return Result(to_fen(pieces), True, None if self.corners is None else np.roll(self.corners, 2, axis=0),
-                      pieces, self.seconds)
+                      pieces, self.seconds, check_position(pieces))
 
 
 def to_fen(pieces: dict) -> str:
@@ -94,20 +98,52 @@ class PhotoToFen:
         pieces, decision = orient_by_pieces(pieces)
         if decision == "flipped":
             corners = np.roll(corners, 2, axis=0)
-        return Result(to_fen(pieces), decision != "not sure", corners, pieces, time.perf_counter() - t)
+        return Result(to_fen(pieces), decision != "not sure", corners, pieces, time.perf_counter() - t,
+                      check_position(pieces))
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Turn a chessboard photo into a FEN and Stockfish best move.")
+    parser.add_argument("photos", nargs="+", help="One or more photo paths")
+    parser.add_argument("--turn", choices=("w", "b"), default="w", help="Whose turn it is (w or b, default: w)")
+    parser.add_argument("--time", type=float, default=0.5, help="Stockfish thinking time in seconds (default: 0.5)")
+    parser.add_argument("--no-engine", action="store_true", help="Skip Stockfish and print FEN only")
+    args = parser.parse_args()
+
     reader = PhotoToFen()
-    for path in sys.argv[1:]:
-        photo = cv2.imread(path)
-        if photo is None:
-            print(f"{path}: cannot open this file")
-            continue
-        res = reader.read(photo)
-        if res.fen is None:
-            print(f"{path}: no board found ({res.seconds:.2f} s)")
-            continue
-        note = "" if res.sure else "   NOT SURE which side is White: check it, flip if needed"
-        print(f"{path}: {res.fen}  ({res.seconds:.2f} s){note}")
-        print(f"   see it: https://lichess.org/editor/{res.fen}_w_-_-_0_1")
+    engine = None
+    if not args.no_engine:
+        from src.engine import StockfishEngine
+        try:
+            engine = StockfishEngine()
+        except FileNotFoundError as e:
+            print(f"Note: Stockfish skipped ({e})")
+
+    try:
+        side = "White" if args.turn == "w" else "Black"
+        for path in args.photos:
+            photo = cv2.imread(path)
+            if photo is None:
+                print(f"{path}: cannot open this file")
+                continue
+            res = reader.read(photo)
+            if res.fen is None:
+                print(f"{path}: no board found ({res.seconds:.2f} s)")
+                continue
+            note = "" if res.sure else "   NOT SURE which side is White: check it, flip if needed"
+            print(f"{path}: {res.fen}  ({res.seconds:.2f} s){note}")
+            if res.check is not None:
+                for err in res.check.errors:
+                    print(f"   ERROR: {err}")
+                for warn in res.check.warnings:
+                    print(f"   WARN:  {warn}")
+            if engine is not None and (res.check is None or res.check.ok):
+                ans = engine.analyse(res.fen, turn=args.turn, time_limit=args.time)
+                if ans.ok:
+                    print(f"   best move ({side}): {ans.best_move_san} ({ans.best_move_uci})  |  eval: {ans.eval_text}  ({ans.seconds:.2f} s)")
+                else:
+                    print(f"   Stockfish: {ans.error}")
+            print(f"   see it: https://lichess.org/editor/{res.fen}_{args.turn}_-_-_0_1")
+    finally:
+        if engine is not None:
+            engine.close()
