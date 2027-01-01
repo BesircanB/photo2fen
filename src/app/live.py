@@ -15,6 +15,7 @@ import chess
 import cv2
 import numpy as np
 
+from src.board_finder import is_convex
 from src.engine import Analysis, DEFAULT_TIME
 from src.photo_to_fen import FLAT, Result, to_fen
 from src.pieces.a1_from_pieces import flip_answer
@@ -33,6 +34,28 @@ def sharpness_score(photo: np.ndarray) -> float:
     small = cv2.resize(photo, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1.0 else photo
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def is_valid_board_quad(corners: np.ndarray | None, width: int, height: int) -> bool:
+    """Reject glitchy non-convex, clipped, tiny, or wildly stretched 4-corner shapes in Live mode."""
+    if corners is None or corners.shape != (4, 2) or not np.isfinite(corners).all():
+        return False
+    if not is_convex(corners):
+        return False
+    # All 4 corners should sit inside the image (tiny 5% margin allowed)
+    mx, my = 0.05 * width, 0.05 * height
+    if (
+        (corners[:, 0] < -mx).any() or (corners[:, 0] > width + mx).any()
+        or (corners[:, 1] < -my).any() or (corners[:, 1] > height + my).any()
+    ):
+        return False
+    area = float(cv2.contourArea(corners.astype(np.float32)))
+    if area < 0.04 * width * height:
+        return False
+    edges = [float(np.linalg.norm(corners[(i + 1) % 4] - corners[i])) for i in range(4)]
+    if min(edges) < 10.0 or (max(edges) / min(edges)) > 3.5:
+        return False
+    return True
 
 
 def find_legal_move(old_fen: str, new_fen: str, turn: str) -> tuple[str, str] | None:
@@ -187,7 +210,7 @@ class LiveTracker:
 
         # 2. Read corners + pieces on this sharp frame
         res: Result = read_fn(photo)
-        if res.fen is None:
+        if res.fen is None or not is_valid_board_quad(res.corners, width, height):
             return LiveFrameOutput(
                 status="no_board",
                 hint="Show the whole board (all 4 corners)",

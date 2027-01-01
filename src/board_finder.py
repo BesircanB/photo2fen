@@ -22,9 +22,8 @@ import numpy as np
 
 from src.board_detection.pipeline import run_pipeline
 from src.board_detection.settings import Settings
-from src.dataset.chessred import ROOT
+from src.model_hub import get_model_path
 
-MODEL = ROOT / "models" / "board_corners.pt"
 WORK_SIZE = 1024
 MIN_CONFIDENCE = 0.25      # if YOLO's weakest corner is less sure than this, ask the classical finder too
 MIN_GAP = 0.03             # two YOLO corners closer than 3% of the photo size are the same corner found twice
@@ -57,16 +56,17 @@ def is_convex(quad: np.ndarray) -> bool:
 class CornerFinder:
     """Load the YOLO model once, then call find(photo) for each photo."""
 
-    def __init__(self, weights: Path = MODEL, use_backup: bool = True, min_confidence: float = MIN_CONFIDENCE):
+    def __init__(self, weights: Path | None = None, use_backup: bool = True, min_confidence: float = MIN_CONFIDENCE):
         from ultralytics import YOLO     # imported here so the classical code works without ultralytics
-        self.model = YOLO(str(weights))
+        weights_path = weights if weights is not None else get_model_path("board_corners.pt")
+        self.model = YOLO(str(weights_path))
         self.use_backup = use_backup
         self.min_confidence = min_confidence
         self.classical_settings = Settings(version="v7")
 
     def yolo(self, small: np.ndarray) -> tuple[np.ndarray | None, float]:
         """YOLO on the 1024-px copy: (4 clockwise corners or None, weakest corner's confidence)."""
-        result = self.model.predict(small, imgsz=WORK_SIZE, conf=0.05, max_det=20, verbose=False)[0]
+        result = self.model.predict(small, imgsz=WORK_SIZE, conf=0.05, max_det=20, verbose=False, device="cpu")[0]
         if result.keypoints is None or len(result.boxes) < 4:
             return None, 0.0
         points = result.keypoints.xy[:, 0, :].cpu().numpy()
@@ -95,7 +95,9 @@ class CornerFinder:
         if self.use_backup:
             classical = run_pipeline(small, self.classical_settings).corners
             if classical is not None:
-                return FoundBoard(order_clockwise(classical) / scale, "classical", confidence, time.perf_counter() - start)
+                quad = order_clockwise(classical)
+                if is_convex(quad):
+                    return FoundBoard(quad / scale, "classical", confidence, time.perf_counter() - start)
         if corners is not None:          # YOLO was unsure and classical gave up: YOLO's guess beats nothing
             return FoundBoard(corners / scale, "yolo", confidence, time.perf_counter() - start)
         return FoundBoard(None, None, 0.0, time.perf_counter() - start)

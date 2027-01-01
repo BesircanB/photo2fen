@@ -1,9 +1,18 @@
-# Whitelist: only the source code and repo docs are tracked.
+# Whitelist: only the source code, repo docs and deploy files are tracked.
 # Everything else (dataset, venv, outputs, notes, reference repos) stays local.
 /*
 !/src/
+!/assets/
 !/README.md
+!/LICENSE
 !/.gitignore
+
+# What the live app (Hugging Face Space) and Docker need
+!/app.py
+!/requirements.txt
+!/packages.txt
+!/Dockerfile
+!/.dockerignore
 
 # Never commit Python caches, even inside src/
 __pycache__/

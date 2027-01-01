@@ -5,6 +5,8 @@
 Uses python-chess to talk to the local Stockfish executable in tools/stockfish/.
 Scores are always from White's point of view (+ means White is better, - means Black is better).
 """
+import os
+import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -35,15 +37,23 @@ class Analysis:
 
 
 def find_stockfish(root: Path = ROOT) -> Path:
-    """Locate the local Stockfish binary inside tools/stockfish/."""
+    """Locate Stockfish across Docker/Linux (apt install stockfish) and Windows (tools/stockfish/)."""
+    env_path = os.environ.get("STOCKFISH_PATH")
+    if env_path and Path(env_path).exists():
+        return Path(env_path)
+
+    for candidate in (shutil.which("stockfish"), "/usr/games/stockfish", "/usr/bin/stockfish"):
+        if candidate and Path(candidate).exists():
+            return Path(candidate)
+
     base = root / "tools" / "stockfish"
     if base.exists():
         matches = sorted(base.rglob("*stockfish*.exe"))
         if matches:
             return matches[0]
     raise FileNotFoundError(
-        f"Stockfish executable not found under {base}. "
-        "Download stockfish-windows-x86-64-universal.zip and unzip it into tools/stockfish/."
+        "Stockfish executable not found. On Linux/Docker install 'stockfish'; "
+        f"on Windows unzip it into {base} or set STOCKFISH_PATH."
     )
 
 

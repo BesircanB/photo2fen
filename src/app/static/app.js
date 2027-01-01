@@ -3,8 +3,18 @@
   const FILES = "abcdefgh";
   const CORNER_LABELS = ["a8", "h8", "h1", "a1"];
   const MAX_UPLOAD_SIDE = 1280;
-  const MAX_LIVE_SIDE = 960;
+  const MAX_LIVE_SIDE = 1024;
   const LIVE_FRAME_GAP_MS = 220;
+
+  // Retry once on transient TLS/hotspot socket resets ("Failed to fetch")
+  async function fetchWithRetry(url, options) {
+    try {
+      return await fetch(url, options);
+    } catch (err) {
+      await new Promise((r) => setTimeout(r, 250));
+      return await fetch(url, options);
+    }
+  }
 
   // Clean Staunton-style SVG piece shapes (viewBox 0 0 45 45)
   function pieceSvgMarkup(letter) {
@@ -230,7 +240,7 @@
       form.append("file", blob, "board.jpg");
       form.append("turn", state.turn);
 
-      const resp = await fetch("/api/analyze", { method: "POST", body: form });
+      const resp = await fetchWithRetry("/api/analyze", { method: "POST", body: form });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "Server error");
 
@@ -283,7 +293,7 @@
     if (!state.fen) return;
     setStatus("Thinking…", "busy");
     try {
-      const resp = await fetch("/api/analyze_fen", {
+      const resp = await fetchWithRetry("/api/analyze_fen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fen: state.fen, turn: state.turn }),
@@ -304,11 +314,13 @@
   }
 
   async function applyAdjustedCorners() {
-    if (!state.sessionId || !state.corners) return;
+    if (!state.sessionId || !state.corners || state.busy) return;
     closePicker();
+    alertsEl.hidden = true;
+    applyCornersBtn.disabled = true;
     setStatus("Re-reading…", "busy");
     try {
-      const resp = await fetch("/api/recheck_corners", {
+      const resp = await fetchWithRetry("/api/recheck_corners", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -322,6 +334,7 @@
       applyPhotoResponse(data);
       setStatus("Ready", "ok");
     } catch (err) {
+      applyCornersBtn.disabled = false;
       setStatus("Error", "err");
       renderErrorAlert(err.message || String(err));
     }
@@ -837,7 +850,7 @@
       canvas.width = w;
       canvas.height = h;
       canvas.getContext("2d").drawImage(liveVideo, 0, 0, w, h);
-      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.82);
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
     });
   }
 

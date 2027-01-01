@@ -22,6 +22,7 @@ from ultralytics import YOLO
 from src.board_finder import CornerFinder
 from src.board_squares.orientation import dark_square_rule
 from src.board_squares.squares import SQUARES
+from src.model_hub import get_model_path
 from src.pieces.a1_from_pieces import orient_by_pieces
 from src.pieces.position_check import PositionCheck, check_position
 
@@ -81,9 +82,10 @@ def boxes_to_squares(boxes: np.ndarray, corners: np.ndarray) -> dict:
 
 
 class PhotoToFen:
-    def __init__(self, detector_path: Path = ROOT / "models" / "pieces_A.pt", device: str = "cpu"):
+    def __init__(self, detector_path: Path | None = None, device: str = "cpu"):
         self.finder = CornerFinder()
-        self.detector = YOLO(str(detector_path))
+        weights_path = detector_path if detector_path is not None else get_model_path("pieces_A.pt")
+        self.detector = YOLO(str(weights_path))
         self.device = device
 
     def detect_boxes(self, photo: np.ndarray) -> np.ndarray:

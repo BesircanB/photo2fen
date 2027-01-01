@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import socket
 import threading
 import time
@@ -419,8 +420,8 @@ def get_lan_ip() -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start the photo2fen laptop backend.")
-    parser.add_argument("--host", default="0.0.0.0", help="Host to bind (default: 0.0.0.0 for Wi-Fi access)")
-    parser.add_argument("--port", type=int, default=8000, help="Port to bind (default: 8000)")
+    parser.add_argument("--host", default="0.0.0.0", help="Host to bind (default: 0.0.0.0 for Wi-Fi/Docker access)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")), help="Port to bind (default: $PORT or 8000)")
     parser.add_argument("--https", action="store_true", help="Enable local HTTPS (needed for Live camera on phone)")
     args = parser.parse_args()
 

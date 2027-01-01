@@ -120,7 +120,20 @@ def refit_on_subpixel_corners(gray: np.ndarray, h: np.ndarray, c0: int, r0: int)
     grid_pts = np.array([[c, r] for r in range(r0 + 1, r0 + 8) for c in range(c0 + 1, c0 + 8)], float)
     guess = warp_points(np.linalg.inv(h), grid_pts)
     one_square = np.linalg.norm(warp_points(np.linalg.inv(h), grid_pts + [1, 0]) - guess, axis=1)
-    half_window = int(np.clip(np.median(one_square) / 4, 3, 12))
+    if not np.isfinite(one_square).any():
+        return None
+    half_window = int(np.clip(np.nanmedian(one_square) / 4, 3, 12))
+    img_h, img_w = gray.shape[:2]
+    margin = half_window + 1
+    inside = (
+        np.isfinite(guess).all(axis=1)
+        & np.isfinite(one_square)
+        & (guess[:, 0] >= margin) & (guess[:, 0] < img_w - margin)
+        & (guess[:, 1] >= margin) & (guess[:, 1] < img_h - margin)
+    )
+    if inside.sum() < 12:
+        return None
+    grid_pts, guess, one_square = grid_pts[inside], guess[inside], one_square[inside]
     stop = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01)
     refined = cv2.cornerSubPix(gray, guess.astype(np.float32).reshape(-1, 1, 2), (half_window, half_window),
                                (-1, -1), stop).reshape(-1, 2)
